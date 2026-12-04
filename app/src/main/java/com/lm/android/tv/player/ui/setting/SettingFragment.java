@@ -1,16 +1,7 @@
 package com.lm.android.tv.player.ui.setting;
 
 import android.app.AlertDialog;
-import android.app.DownloadManager;
-import android.content.BroadcastReceiver;
-import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
-import android.provider.Settings;
-import android.database.Cursor;
-import android.net.Uri;
 import android.os.Bundle;
-import android.os.Environment;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,13 +10,13 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 import androidx.core.content.pm.PackageInfoCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.lm.android.tv.player.MainActivity;
 import com.lm.android.tv.player.R;
 import com.lm.android.tv.player.data.model.UpdateModel;
 import com.lm.android.tv.player.data.repository.UpdateRepository;
@@ -38,10 +29,6 @@ public class SettingFragment extends Fragment {
 
     private SettingViewModel viewModel;
     private SettingsAdapter adapter;
-    private BroadcastReceiver downloadReceiver;
-    private Context receiverContext;
-    private long activeDownloadId = -1;
-    private boolean installPermissionRequested;
 
     @Nullable
     @Override
@@ -78,7 +65,17 @@ public class SettingFragment extends Fragment {
                 Toast.makeText(getContext(), msg, Toast.LENGTH_SHORT).show();
             }
         });
-        restorePendingDownload();
+        if (getUpdateManager() != null) {
+            getUpdateManager().restorePendingDownload();
+        }
+    }
+
+    @Nullable
+    private UpdateDownloadManager getUpdateManager() {
+        if (getActivity() instanceof MainActivity) {
+            return ((MainActivity) getActivity()).getUpdateDownloadManager();
+        }
+        return null;
     }
 
     private void onSettingClicked(int position) {
@@ -128,177 +125,15 @@ public class SettingFragment extends Fragment {
     }
 
     private void downloadApk(String url, @Nullable String fallbackUrl) {
-        if (getContext() == null) return;
-        if (activeDownloadId >= 0 || SharedPrefsHelper.getLong(requireContext(),
-                SharedPrefsHelper.KEY_UPDATE_DOWNLOAD_ID, -1) >= 0) {
-            showPendingUpdateDialog();
-            return;
-        }
-
-        Context appContext = requireContext().getApplicationContext();
-        if (enqueueApk(appContext, url, fallbackUrl)) {
-            Toast.makeText(appContext, "开始下载...", Toast.LENGTH_SHORT).show();
-        } else if (fallbackUrl != null) {
-            downloadApk(fallbackUrl);
-        } else {
-            SharedPrefsHelper.saveUpdateDownload(appContext, -1, null);
-            Toast.makeText(appContext, "无法开始更新下载", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private boolean enqueueApk(Context appContext, String url, @Nullable String fallbackUrl) {
-        Uri downloadUri = url == null ? null : Uri.parse(url);
-        if (downloadUri == null || downloadUri.getHost() == null
-                || !("http".equalsIgnoreCase(downloadUri.getScheme())
-                || "https".equalsIgnoreCase(downloadUri.getScheme()))) {
-            return false;
-        }
-        try {
-            DownloadManager.Request request = new DownloadManager.Request(downloadUri);
-            request.setTitle("应用更新下载");
-            request.setDescription("正在下载新版本...");
-            request.setDestinationInExternalFilesDir(appContext, Environment.DIRECTORY_DOWNLOADS,
-                    "app-update-" + System.currentTimeMillis() + ".apk");
-            request.setMimeType("application/vnd.android.package-archive");
-            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            DownloadManager dm = (DownloadManager) appContext.getSystemService(Context.DOWNLOAD_SERVICE);
-            unregisterDownloadReceiver();
-            registerDownloadReceiver(appContext, dm);
-            activeDownloadId = dm.enqueue(request);
-            SharedPrefsHelper.saveUpdateDownload(appContext, activeDownloadId, fallbackUrl);
-            return true;
-        } catch (RuntimeException e) {
-            unregisterDownloadReceiver();
-            return false;
+        UpdateDownloadManager manager = getUpdateManager();
+        if (manager != null) {
+            manager.downloadApk(url, fallbackUrl);
         }
     }
 
     private AlertDialog showPendingUpdateDialog() {
-        return new AlertDialog.Builder(requireContext())
-                .setTitle("尚有未完成的更新")
-                .setMessage("下载完成后可继续安装，也可以取消本次更新。")
-                .setPositiveButton("继续更新", (dialog, which) -> {
-                    installPermissionRequested = false;
-                    unregisterDownloadReceiver();
-                    restorePendingDownload();
-                })
-                .setNegativeButton("取消更新", (dialog, which) -> cancelPendingUpdate())
-                .setNeutralButton("稍后", null)
-                .show();
-    }
-
-    private void cancelPendingUpdate() {
-        Context context = requireContext().getApplicationContext();
-        long id = SharedPrefsHelper.getLong(context, SharedPrefsHelper.KEY_UPDATE_DOWNLOAD_ID, -1);
-        DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
-        if (id >= 0) dm.remove(id);
-        unregisterDownloadReceiver();
-        SharedPrefsHelper.saveUpdateDownload(context, -1, null);
-        installPermissionRequested = false;
-        Toast.makeText(context, "已取消更新", Toast.LENGTH_SHORT).show();
-    }
-
-    private void restorePendingDownload() {
-        Context appContext = requireContext().getApplicationContext();
-        long id = SharedPrefsHelper.getLong(appContext, SharedPrefsHelper.KEY_UPDATE_DOWNLOAD_ID, -1);
-        if (id < 0) return;
-        DownloadManager dm = (DownloadManager) appContext.getSystemService(Context.DOWNLOAD_SERVICE);
-        activeDownloadId = id;
-        registerDownloadReceiver(appContext, dm);
-        handleDownloadCompletion(appContext, dm, id);
-    }
-
-    private void registerDownloadReceiver(Context context, DownloadManager dm) {
-        downloadReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context receiverContext, Intent intent) {
-                long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
-                if (id == activeDownloadId && id != -1) {
-                    handleDownloadCompletion(receiverContext, dm, id);
-                }
-            }
-        };
-        ContextCompat.registerReceiver(context, downloadReceiver,
-                new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-                ContextCompat.RECEIVER_EXPORTED);
-        receiverContext = context;
-    }
-
-    private void handleDownloadCompletion(Context context, DownloadManager dm, long id) {
-        int status = DownloadManager.STATUS_FAILED;
-        try (Cursor cursor = dm.query(new DownloadManager.Query().setFilterById(id))) {
-            if (cursor != null && cursor.moveToFirst()) {
-                status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
-            }
-        }
-        if (!isAdded() || (status != DownloadManager.STATUS_SUCCESSFUL && status != DownloadManager.STATUS_FAILED)) return;
-        unregisterDownloadReceiver();
-        if (status == DownloadManager.STATUS_SUCCESSFUL) {
-            installApk(context, id);
-        } else {
-            String fallbackUrl = SharedPrefsHelper.getUpdateFallbackUrl(context);
-            dm.remove(id);
-            SharedPrefsHelper.saveUpdateDownload(context, -1, null);
-            if (fallbackUrl != null) {
-                downloadApk(fallbackUrl);
-            } else {
-                Toast.makeText(context, "更新下载失败", Toast.LENGTH_SHORT).show();
-            }
-        }
-    }
-
-    private void unregisterDownloadReceiver() {
-        if (downloadReceiver != null && receiverContext != null) {
-            receiverContext.unregisterReceiver(downloadReceiver);
-        }
-        downloadReceiver = null;
-        receiverContext = null;
-        activeDownloadId = -1;
-    }
-
-    @Override
-    public void onResume() {
-        super.onResume();
-        if (downloadReceiver == null && getContext() != null) restorePendingDownload();
-    }
-
-    @Override
-    public void onDestroyView() {
-        unregisterDownloadReceiver();
-        super.onDestroyView();
-    }
-
-    private void installApk(Context context, long downloadId) {
-        Uri uri = ((DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE))
-                .getUriForDownloadedFile(downloadId);
-        if (uri != null) {
-            if (!context.getPackageManager().canRequestPackageInstalls()) {
-                if (installPermissionRequested) {
-                    Toast.makeText(context, "请在系统设置中允许安装应用", Toast.LENGTH_LONG).show();
-                    return;
-                }
-                installPermissionRequested = true;
-                try {
-                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:" + context.getPackageName())));
-                } catch (RuntimeException e) {
-                    Toast.makeText(context, "请在系统设置中允许安装应用", Toast.LENGTH_LONG).show();
-                }
-                return;
-            }
-            Intent installIntent = new Intent(Intent.ACTION_VIEW);
-            installIntent.setDataAndType(uri, "application/vnd.android.package-archive");
-            installIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            try {
-                startActivity(installIntent);
-                SharedPrefsHelper.saveUpdateDownload(context, -1, null);
-            } catch (RuntimeException e) {
-                Toast.makeText(context, "无法打开安装程序", Toast.LENGTH_LONG).show();
-            }
-        } else {
-            SharedPrefsHelper.saveUpdateDownload(context, -1, null);
-            Toast.makeText(context, "找不到下载的安装包", Toast.LENGTH_LONG).show();
-        }
+        UpdateDownloadManager manager = getUpdateManager();
+        return manager != null ? manager.showPendingUpdateDialog() : null;
     }
 
     private long getVersionCode() {

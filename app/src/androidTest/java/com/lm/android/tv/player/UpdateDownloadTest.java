@@ -12,15 +12,22 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
+import com.lm.android.tv.player.data.model.FileModel;
+import com.lm.android.tv.player.ui.player.PlaybackQueueViewModel;
+import com.lm.android.tv.player.ui.player.PlayerFragment;
 import com.lm.android.tv.player.ui.setting.SettingFragment;
+import com.lm.android.tv.player.ui.setting.UpdateDownloadManager;
 import com.lm.android.tv.player.util.Urls;
 import com.lm.android.tv.player.util.SharedPrefsHelper;
+
+import androidx.lifecycle.ViewModelProvider;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -53,18 +60,19 @@ public class UpdateDownloadTest {
                     return ready.get();
                 });
                 Method download = SettingFragment.class.getDeclaredMethod("downloadApk", String.class);
-                Field idField = SettingFragment.class.getDeclaredField("activeDownloadId");
-                Field receiverField = SettingFragment.class.getDeclaredField("downloadReceiver");
+                Field idField = UpdateDownloadManager.class.getDeclaredField("activeDownloadId");
+                Field receiverField = UpdateDownloadManager.class.getDeclaredField("downloadReceiver");
                 download.setAccessible(true);
                 idField.setAccessible(true);
                 receiverField.setAccessible(true);
                 activity.onActivity(a -> {
                     try {
                         Fragment fragment = a.getSupportFragmentManager().findFragmentById(R.id.fragment_container);
+                        UpdateDownloadManager manager = a.getUpdateDownloadManager();
                         download.invoke(fragment, baseUrl + "/missing.apk");
-                        downloadId.set(idField.getLong(fragment));
+                        downloadId.set(idField.getLong(manager));
                         assertTrue("Download should be enqueued", downloadId.get() > 0);
-                        assertNotNull(receiverField.get(fragment));
+                        assertNotNull(receiverField.get(manager));
                     } catch (ReflectiveOperationException e) {
                         throw new AssertionError(e);
                     }
@@ -73,8 +81,8 @@ public class UpdateDownloadTest {
                     AtomicBoolean finished = new AtomicBoolean();
                     activity.onActivity(a -> {
                         try {
-                            Fragment fragment = a.getSupportFragmentManager().findFragmentById(R.id.fragment_container);
-                            finished.set(receiverField.get(fragment) == null && idField.getLong(fragment) == -1);
+                            UpdateDownloadManager manager = a.getUpdateDownloadManager();
+                            finished.set(receiverField.get(manager) == null && idField.getLong(manager) == -1);
                         } catch (IllegalAccessException e) {
                             throw new AssertionError(e);
                         }
@@ -91,7 +99,7 @@ public class UpdateDownloadTest {
     }
 
     @Test
-    public void returningToSettingsProcessesDownloadFinishedWhileAway() throws Exception {
+    public void leavingSettingsContinuesMonitoringDownloadAtHome() throws Exception {
         Context context = ApplicationProvider.getApplicationContext();
         String oldUrl = Urls.serverUrl;
         AtomicLong downloadId = new AtomicLong(-1);
@@ -117,14 +125,14 @@ public class UpdateDownloadTest {
                     return ready.get();
                 });
                 Method download = SettingFragment.class.getDeclaredMethod("downloadApk", String.class);
-                Field idField = SettingFragment.class.getDeclaredField("activeDownloadId");
+                Field idField = UpdateDownloadManager.class.getDeclaredField("activeDownloadId");
                 download.setAccessible(true);
                 idField.setAccessible(true);
                 activity.onActivity(a -> {
                     try {
                         Fragment fragment = a.getSupportFragmentManager().findFragmentById(R.id.fragment_container);
                         download.invoke(fragment, baseUrl + "/missing.apk");
-                        downloadId.set(idField.getLong(fragment));
+                        downloadId.set(idField.getLong(a.getUpdateDownloadManager()));
                         assertTrue(downloadId.get() > 0);
                         a.onBackPressed();
                     } catch (ReflectiveOperationException e) {
@@ -136,21 +144,110 @@ public class UpdateDownloadTest {
                     activity.onActivity(a -> home.set(a.findViewById(R.id.btn_setting) != null));
                     return home.get();
                 });
-                waitFor(() -> {
-                    try (Cursor cursor = dm.query(new DownloadManager.Query().setFilterById(downloadId.get()))) {
-                        return cursor != null && cursor.moveToFirst()
-                                && cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                                == DownloadManager.STATUS_FAILED;
-                    }
-                });
-                assertEquals(downloadId.get(), SharedPrefsHelper.getLong(context,
-                        SharedPrefsHelper.KEY_UPDATE_DOWNLOAD_ID, -1));
-                activity.onActivity(a -> a.findViewById(R.id.btn_setting).performClick());
                 waitFor(() -> SharedPrefsHelper.getLong(context, SharedPrefsHelper.KEY_UPDATE_DOWNLOAD_ID, -1) == -1);
             }
         } finally {
             if (downloadId.get() > 0) dm.remove(downloadId.get());
             SharedPrefsHelper.putLong(context, SharedPrefsHelper.KEY_UPDATE_DOWNLOAD_ID, -1);
+            Urls.serverUrl = oldUrl;
+        }
+    }
+
+    @Test
+    public void completedDownloadPromptsOutsidePlayerAndDefersDuringPlayback() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        String oldUrl = Urls.serverUrl;
+        AtomicLong downloadId = new AtomicLong(-1);
+        DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+        SharedPrefsHelper.saveUpdateDownload(context, -1, null);
+        try (MockMediaServer server = new MockMediaServer()) {
+            String baseUrl = server.baseUrl();
+            Urls.serverUrl = baseUrl;
+            Field promptField = UpdateDownloadManager.class.getDeclaredField("installPromptDialog");
+            promptField.setAccessible(true);
+            try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
+                waitFor(() -> {
+                    AtomicBoolean ready = new AtomicBoolean();
+                    activity.onActivity(a -> {
+                        View button = a.findViewById(R.id.btn_setting);
+                        ready.set(button != null && button.getVisibility() == View.VISIBLE);
+                    });
+                    return ready.get();
+                });
+                activity.onActivity(a -> {
+                    FileModel video = new FileModel();
+                    video.type = 1;
+                    video.name = "第01集";
+                    video.url = "第01集.mp4";
+                    new ViewModelProvider(a).get(PlaybackQueueViewModel.class)
+                            .setVideos(Collections.singletonList(video));
+                    android.os.Bundle args = new android.os.Bundle();
+                    args.putString(PlayerFragment.ARG_PATH, "/动画/第一季/");
+                    args.putInt(PlayerFragment.ARG_INDEX, 0);
+                    PlayerFragment player = new PlayerFragment();
+                    player.setArguments(args);
+                    a.getSupportFragmentManager().beginTransaction()
+                            .replace(R.id.fragment_container, player)
+                            .addToBackStack(null)
+                            .commit();
+                });
+                waitFor(() -> {
+                    AtomicBoolean inPlayer = new AtomicBoolean();
+                    activity.onActivity(a -> inPlayer.set(a.getSupportFragmentManager()
+                            .findFragmentById(R.id.fragment_container) instanceof PlayerFragment));
+                    return inPlayer.get();
+                });
+                activity.onActivity(a -> {
+                    a.getUpdateDownloadManager().downloadApk(baseUrl + "/动画/files.json");
+                    downloadId.set(SharedPrefsHelper.getLong(context,
+                            SharedPrefsHelper.KEY_UPDATE_DOWNLOAD_ID, -1));
+                    assertTrue(downloadId.get() > 0);
+                });
+                waitFor(() -> {
+                    try (Cursor cursor = dm.query(new DownloadManager.Query().setFilterById(downloadId.get()))) {
+                        return cursor != null && cursor.moveToFirst()
+                                && cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                                == DownloadManager.STATUS_SUCCESSFUL;
+                    }
+                });
+                Thread.sleep(300);
+                activity.onActivity(a -> {
+                    try {
+                        android.app.AlertDialog dialog = (android.app.AlertDialog)
+                                promptField.get(a.getUpdateDownloadManager());
+                        assertTrue("Install prompt must not show during video playback",
+                                dialog == null || !dialog.isShowing());
+                        a.onBackPressed();
+                    } catch (IllegalAccessException e) {
+                        throw new AssertionError(e);
+                    }
+                });
+                waitFor(() -> {
+                    AtomicBoolean shown = new AtomicBoolean();
+                    activity.onActivity(a -> {
+                        try {
+                            android.app.AlertDialog dialog = (android.app.AlertDialog)
+                                    promptField.get(a.getUpdateDownloadManager());
+                            shown.set(dialog != null && dialog.isShowing());
+                        } catch (IllegalAccessException e) {
+                            throw new AssertionError(e);
+                        }
+                    });
+                    return shown.get();
+                });
+                activity.onActivity(a -> {
+                    try {
+                        android.app.AlertDialog dialog = (android.app.AlertDialog)
+                                promptField.get(a.getUpdateDownloadManager());
+                        dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick();
+                    } catch (IllegalAccessException e) {
+                        throw new AssertionError(e);
+                    }
+                });
+            }
+        } finally {
+            if (downloadId.get() > 0) dm.remove(downloadId.get());
+            SharedPrefsHelper.saveUpdateDownload(context, -1, null);
             Urls.serverUrl = oldUrl;
         }
     }
@@ -167,15 +264,18 @@ public class UpdateDownloadTest {
             String downloadUrl = server.baseUrl() + "/missing.apk";
             Method download = SettingFragment.class.getDeclaredMethod("downloadApk", String.class);
             Method pending = SettingFragment.class.getDeclaredMethod("showPendingUpdateDialog");
-            Field asked = SettingFragment.class.getDeclaredField("installPermissionRequested");
+            Field asked = UpdateDownloadManager.class.getDeclaredField("installPermissionRequested");
             download.setAccessible(true);
             pending.setAccessible(true);
             asked.setAccessible(true);
             java.util.concurrent.atomic.AtomicReference<SettingFragment> target =
                     new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.atomic.AtomicReference<UpdateDownloadManager> managerRef =
+                    new java.util.concurrent.atomic.AtomicReference<>();
             activity.onActivity(a -> {
                 SettingFragment fragment = new SettingFragment();
                 target.set(fragment);
+                managerRef.set(a.getUpdateDownloadManager());
                 a.getSupportFragmentManager().beginTransaction()
                         .replace(R.id.fragment_container, fragment).commitNow();
                 try {
@@ -183,7 +283,7 @@ public class UpdateDownloadTest {
                     firstId.set(SharedPrefsHelper.getLong(context,
                             SharedPrefsHelper.KEY_UPDATE_DOWNLOAD_ID, -1));
                     assertTrue(firstId.get() > 0);
-                    asked.setBoolean(fragment, true);
+                    asked.setBoolean(managerRef.get(), true);
                     android.app.AlertDialog dialog = (android.app.AlertDialog) pending.invoke(fragment);
                     dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
                 } catch (ReflectiveOperationException e) {
@@ -194,7 +294,7 @@ public class UpdateDownloadTest {
             activity.onActivity(a -> {
                 try {
                     assertFalse("An explicit retry must permit another authorization request",
-                            asked.getBoolean(target.get()));
+                            asked.getBoolean(managerRef.get()));
                     assertEquals(firstId.get(), SharedPrefsHelper.getLong(context,
                             SharedPrefsHelper.KEY_UPDATE_DOWNLOAD_ID, -1));
                     android.app.AlertDialog dialog = (android.app.AlertDialog) pending.invoke(target.get());

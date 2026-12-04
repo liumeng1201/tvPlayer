@@ -8,16 +8,22 @@ import androidx.fragment.app.FragmentActivity;
 
 import com.lm.android.tv.player.ui.main.MainFragment;
 import com.lm.android.tv.player.ui.player.PlayerFragment;
+import com.lm.android.tv.player.ui.setting.UpdateDownloadManager;
 
 /**
  * 单 Activity 容器
  */
 public class MainActivity extends FragmentActivity {
 
+    private UpdateDownloadManager updateDownloadManager;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        updateDownloadManager = new UpdateDownloadManager(this);
+        getSupportFragmentManager().addOnBackStackChangedListener(() ->
+                updateDownloadManager.onPageChanged());
 
         if (savedInstanceState == null) {
             getSupportFragmentManager()
@@ -25,6 +31,26 @@ public class MainActivity extends FragmentActivity {
                     .replace(R.id.fragment_container, new MainFragment())
                     .commit();
         }
+    }
+
+    public UpdateDownloadManager getUpdateDownloadManager() {
+        return updateDownloadManager;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (updateDownloadManager != null) {
+            updateDownloadManager.onPageChanged();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (updateDownloadManager != null) {
+            updateDownloadManager.destroy();
+        }
+        super.onDestroy();
     }
 
     /**
