@@ -74,9 +74,12 @@ public class MediaLibraryTest {
                     activity.onActivity(a -> {
                         ExoPlayer player = ExoPlayerManager.getInstance(a);
                         PlayerView playerView = a.findViewById(R.id.player_view);
+                        android.widget.TextView tvSubtitle = a.findViewById(R.id.tv_subtitle);
                         if (playerView == null || playerView.getPlayer() != player
                                 || playerView.getSubtitleView() == null
-                                || playerView.getSubtitleView().getVisibility() != View.VISIBLE) return;
+                                || playerView.getSubtitleView().getVisibility() != View.VISIBLE
+                                || tvSubtitle == null || tvSubtitle.getVisibility() != View.VISIBLE
+                                || !tvSubtitle.getText().toString().contains("欢迎来到模拟影院")) return;
                         for (Cue cue : player.getCurrentCues().cues) {
                             if (cue.text != null && cue.text.toString().contains("欢迎来到模拟影院")) {
                                 hasSubtitle.set(true);
@@ -105,10 +108,12 @@ public class MediaLibraryTest {
                         if (player.getCurrentMediaItem() == null
                                 || player.getCurrentMediaItem().localConfiguration == null) return;
                         android.net.Uri uri = player.getCurrentMediaItem().localConfiguration.uri;
+                        android.widget.TextView tvSubtitle = a.findViewById(R.id.tv_subtitle);
                         correct.set(uri.toString().contains("%E7%AC%AC02%E9%9B%86.mp4")
                                 && player.isPlaying()
                                 && player.getCurrentMediaItem().localConfiguration.subtitleConfigurations.isEmpty()
-                                && player.getCurrentCues().cues.isEmpty());
+                                && player.getCurrentCues().cues.isEmpty()
+                                && (tvSubtitle == null || tvSubtitle.getVisibility() == View.GONE));
                     });
                     return correct.get();
                 });

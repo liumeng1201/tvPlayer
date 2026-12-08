@@ -2,6 +2,7 @@ package com.lm.android.tv.player.ui.player;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,9 +24,13 @@ import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.Player;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.text.Cue;
+import androidx.media3.common.text.CueGroup;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.ui.CaptionStyleCompat;
 import androidx.media3.ui.PlayerView;
+import androidx.media3.ui.SubtitleView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -59,6 +64,7 @@ public class PlayerFragment extends Fragment {
     private static final long RESUME_LOOKUP_TIMEOUT_MS = 5000;
 
     private PlayerView playerView;
+    private TextView tvSubtitle;
     private TextView tvTitle;
     private TextView tvSeekIndicator;
     private TextView tvRestartHint;
@@ -173,6 +179,7 @@ public class PlayerFragment extends Fragment {
         super.onViewCreated(view, savedInstanceState);
 
         playerView = view.findViewById(R.id.player_view);
+        tvSubtitle = view.findViewById(R.id.tv_subtitle);
         tvTitle = view.findViewById(R.id.tv_video_title);
         tvSeekIndicator = view.findViewById(R.id.tv_seek_indicator);
         tvRestartHint = view.findViewById(R.id.tv_restart_hint);
@@ -326,12 +333,49 @@ public class PlayerFragment extends Fragment {
                     saveCurrentProgress();
                 }
             }
+
+            @Override
+            public void onCues(@NonNull CueGroup cueGroup) {
+                renderSubtitles(cueGroup);
+            }
         };
         ExoPlayerManager.addListener(playerListener);
 
         playerView.setPlayer(ExoPlayerManager.getInstance(requireContext()));
         playerView.setUseController(false);
         playerView.setKeepContentOnPlayerReset(true);
+        SubtitleView subtitleView = playerView.getSubtitleView();
+        if (subtitleView != null) {
+            subtitleView.setApplyEmbeddedStyles(false);
+            subtitleView.setApplyEmbeddedFontSizes(false);
+            subtitleView.setStyle(new CaptionStyleCompat(
+                    Color.TRANSPARENT, Color.TRANSPARENT, Color.TRANSPARENT,
+                    CaptionStyleCompat.EDGE_TYPE_NONE, Color.TRANSPARENT, null));
+        }
+    }
+
+    private void renderSubtitles(@Nullable CueGroup cueGroup) {
+        if (tvSubtitle == null) return;
+        if (cueGroup == null || cueGroup.cues.isEmpty()) {
+            tvSubtitle.setText("");
+            tvSubtitle.setVisibility(View.GONE);
+            return;
+        }
+        StringBuilder text = new StringBuilder();
+        for (Cue cue : cueGroup.cues) {
+            if (cue.text == null) continue;
+            String line = cue.text.toString().trim();
+            if (line.isEmpty()) continue;
+            if (text.length() > 0) text.append('\n');
+            text.append(line);
+        }
+        if (text.length() == 0) {
+            tvSubtitle.setText("");
+            tvSubtitle.setVisibility(View.GONE);
+        } else {
+            tvSubtitle.setText(text.toString());
+            tvSubtitle.setVisibility(View.VISIBLE);
+        }
     }
 
     private void playCurrent() {
@@ -344,6 +388,7 @@ public class PlayerFragment extends Fragment {
             skipSubtitle = false;
             currentSubtitleIndex = 0;
             hideSubtitlePanel();
+            renderSubtitles(null);
         }
         currentSubtitleUrls.clear();
         currentSubtitleDisplayNames.clear();
@@ -851,6 +896,9 @@ public class PlayerFragment extends Fragment {
             subtitleAdapter.setSelectedIndex(position);
         }
         int targetTrackIndex = position == 0 ? -1 : (position - 1);
+        if (targetTrackIndex < 0) {
+            renderSubtitles(null);
+        }
         ExoPlayerManager.selectSubtitle(targetTrackIndex);
         resetSubtitlePanelTimeout();
     }
@@ -1054,6 +1102,7 @@ public class PlayerFragment extends Fragment {
         }
         handler.removeCallbacksAndMessages(null);
         playerView = null;
+        tvSubtitle = null;
         retry = null;
         if (rvSubtitles != null) {
             rvSubtitles.setAdapter(null);
