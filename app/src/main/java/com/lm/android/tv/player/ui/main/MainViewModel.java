@@ -29,6 +29,8 @@ public class MainViewModel extends AndroidViewModel {
     private final MutableLiveData<DirectoryState> directory = new MutableLiveData<>();
     private Call request;
     private int requestGeneration;
+    private String pendingPlayPath;
+    private String pendingPlayUrl;
 
     public MainViewModel(@NonNull Application application, SavedStateHandle savedState) {
         super(application);
@@ -43,6 +45,10 @@ public class MainViewModel extends AndroidViewModel {
     }
 
     public boolean isRoot() { return "/".equals(getCurrentPath()); }
+
+    public boolean hasSavedFocusPosition() {
+        return SharedPrefsHelper.hasLastPosition(getApplication(), getCurrentPath());
+    }
 
     public int getFocusPosition() {
         return SharedPrefsHelper.getLastPosition(getApplication(), getCurrentPath());
@@ -59,10 +65,12 @@ public class MainViewModel extends AndroidViewModel {
     }
 
     public void navigateTo(String folderName) {
+        clearPendingPlay();
         loadDirectory(getCurrentPath() + folderName + "/");
     }
 
     public boolean navigateUp() {
+        clearPendingPlay();
         String path = getCurrentPath();
         if ("/".equals(path)) return false;
         loadDirectory(path.substring(0, path.lastIndexOf('/', path.length() - 2) + 1));
@@ -70,7 +78,29 @@ public class MainViewModel extends AndroidViewModel {
     }
 
     public void reloadCurrent() {
+        clearPendingPlay();
         loadDirectory(getCurrentPath());
+    }
+
+    public void openRecentVideo(String dirPath, String videoUrl) {
+        String normalized = SharedPrefsHelper.normalizeDirPath(dirPath);
+        pendingPlayPath = normalized;
+        pendingPlayUrl = videoUrl;
+        loadDirectory(normalized);
+    }
+
+    public String consumePendingPlayUrl(String path) {
+        if (pendingPlayUrl != null && SharedPrefsHelper.normalizeDirPath(path).equals(pendingPlayPath)) {
+            String target = pendingPlayUrl;
+            clearPendingPlay();
+            return target;
+        }
+        return null;
+    }
+
+    public void clearPendingPlay() {
+        pendingPlayPath = null;
+        pendingPlayUrl = null;
     }
 
     private void loadDirectory(String path) {

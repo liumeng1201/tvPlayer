@@ -3,12 +3,15 @@ package com.lm.android.tv.player;
 import static org.junit.Assert.*;
 
 import com.lm.android.tv.player.data.model.FileModel;
+import com.lm.android.tv.player.data.model.RecentWatchItem;
 import com.lm.android.tv.player.data.repository.FileRepository;
+import com.lm.android.tv.player.util.SharedPrefsHelper;
 import com.lm.android.tv.player.util.SubtitleUtils;
 import com.lm.android.tv.player.util.Urls;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class MediaDataTest {
@@ -70,5 +73,24 @@ public class MediaDataTest {
         assertEquals("other", SubtitleUtils.extractSubtitleDisplayName("aaa.mp4", "other.ass"));
         assertEquals("", SubtitleUtils.extractSubtitleDisplayName("aaa.mp4", null));
         assertEquals("", SubtitleUtils.extractSubtitleDisplayName("aaa.mp4", ""));
+    }
+
+    @Test
+    public void mergesRecentWatchesByDirectoryAndCapsAtFour() {
+        List<RecentWatchItem> list = new ArrayList<>();
+        list = SharedPrefsHelper.mergeRecentWatches(list, new RecentWatchItem("/a/", "1.mp4", "A1", "1.jpg", 100));
+        list = SharedPrefsHelper.mergeRecentWatches(list, new RecentWatchItem("/b/", "1.mp4", "B1", "1.jpg", 200));
+        list = SharedPrefsHelper.mergeRecentWatches(list, new RecentWatchItem("/a", "2.mp4", "A2", "2.jpg", 300));
+        list = SharedPrefsHelper.mergeRecentWatches(list, new RecentWatchItem("/c/", "1.mp4", "C1", "1.jpg", 400));
+        list = SharedPrefsHelper.mergeRecentWatches(list, new RecentWatchItem("/d/", "1.mp4", "D1", "1.jpg", 500));
+        list = SharedPrefsHelper.mergeRecentWatches(list, new RecentWatchItem("/e/", "1.mp4", "E1", "1.jpg", 600));
+
+        assertEquals(4, list.size());
+        assertEquals("/e/", list.get(0).dirPath);
+        assertEquals("/d/", list.get(1).dirPath);
+        assertEquals("/c/", list.get(2).dirPath);
+        assertEquals("/a/", list.get(3).dirPath);
+        assertEquals("A2", list.get(3).name);
+        assertEquals("2.mp4", list.get(3).url);
     }
 }

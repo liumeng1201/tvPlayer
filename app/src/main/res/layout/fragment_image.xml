@@ -28,6 +28,7 @@
         android:layout_centerInParent="true"
         android:background="@drawable/bg_grid_item"
         android:focusable="true"
+        android:focusableInTouchMode="true"
         android:paddingHorizontal="16dp"
         android:text="@string/retry_image"
         android:visibility="gone" />

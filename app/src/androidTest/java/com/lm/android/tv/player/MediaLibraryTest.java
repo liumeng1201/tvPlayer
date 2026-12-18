@@ -140,7 +140,21 @@ public class MediaLibraryTest {
                 activity.onActivity(MainActivity::onBackPressed);
                 waitFor("return to animation", () -> gridHas(activity, 1, "第一季"));
                 activity.onActivity(MainActivity::onBackPressed);
-                waitFor("return to root", () -> gridHas(activity, 3, "动画"));
+                waitFor("return to root with recent watch", () -> {
+                    AtomicBoolean matches = new AtomicBoolean();
+                    activity.onActivity(a -> {
+                        RecyclerView grid = a.findViewById(R.id.rv_grid);
+                        if (grid == null || !(grid.getAdapter() instanceof FileGridAdapter)) return;
+                        FileGridAdapter adapter = (FileGridAdapter) grid.getAdapter();
+                        FileModel first = adapter.getItem(0);
+                        matches.set(adapter.getFileCount() == 3
+                                && first != null && "动画".equals(first.name)
+                                && adapter.hasRecentSection()
+                                && adapter.getRecentCount() == 1
+                                && "第02集".equals(adapter.getRecentItems().get(0).name));
+                    });
+                    return matches.get();
+                });
             }
         } finally {
             Urls.serverUrl = previousUrl;

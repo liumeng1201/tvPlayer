@@ -39,6 +39,7 @@ import com.lm.android.tv.player.data.db.AppDatabase;
 import com.lm.android.tv.player.data.db.VideoProgressDao;
 import com.lm.android.tv.player.data.db.VideoProgressEntity;
 import com.lm.android.tv.player.data.model.FileModel;
+import com.lm.android.tv.player.data.model.RecentWatchItem;
 import com.lm.android.tv.player.data.repository.FileRepository;
 import com.lm.android.tv.player.player.ExoPlayerManager;
 import com.lm.android.tv.player.util.ParentalControlManager;
@@ -431,6 +432,8 @@ public class PlayerFragment extends Fragment {
         if (currentIndex < gridPositions.size()) {
             SharedPrefsHelper.putLastPosition(requireContext(), path, gridPositions.get(currentIndex));
         }
+        SharedPrefsHelper.recordRecentWatch(requireContext(),
+                new RecentWatchItem(path, item.url, item.name, item.cover, System.currentTimeMillis()));
 
         titleShouldShow = true;
         updateTitleVisibility();

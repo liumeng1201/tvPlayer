@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.lm.android.tv.player.R;
 import com.lm.android.tv.player.data.model.FileModel;
+import com.lm.android.tv.player.data.model.RecentWatchItem;
 import com.lm.android.tv.player.ui.image.ImageFragment;
 import com.lm.android.tv.player.ui.player.PlayerFragment;
 import com.lm.android.tv.player.ui.player.PlaybackQueueViewModel;
@@ -26,6 +27,10 @@ import com.lm.android.tv.player.ui.setting.SettingFragment;
 import com.lm.android.tv.player.ui.widget.FileGridAdapter;
 import com.lm.android.tv.player.ui.widget.GridItemDecoration;
 import com.lm.android.tv.player.util.ParentalControlManager;
+import com.lm.android.tv.player.util.SharedPrefsHelper;
+
+import java.util.Collections;
+import java.util.List;
 
 public class MainFragment extends Fragment {
     private static final int GRID_COLUMNS = 4;
@@ -44,8 +49,28 @@ public class MainFragment extends Fragment {
     private int restoredFocus = RecyclerView.NO_POSITION;
     private boolean openingPage;
     private final ViewTreeObserver.OnGlobalFocusChangeListener focusListener = (oldFocus, newFocus) -> {
-        if (isResumed() && focusRestorer == null && !openingPage) saveFocusedItem();
+        if (!isResumed() || focusRestorer != null || openingPage) return;
+        saveFocusedItem();
+        ensureRecentHeaderVisible();
     };
+
+    private void ensureRecentHeaderVisible() {
+        if (recyclerView == null || adapter == null || !adapter.hasRecentSection()) return;
+        int adapterPos = getFocusedAdapterPosition();
+        if (adapterPos == RecyclerView.NO_POSITION
+                || adapter.getItemViewType(adapterPos) != FileGridAdapter.VIEW_TYPE_RECENT_ITEM) {
+            return;
+        }
+        RecyclerView.LayoutManager lm = recyclerView.getLayoutManager();
+        if (lm instanceof GridLayoutManager
+                && ((GridLayoutManager) lm).findFirstCompletelyVisibleItemPosition() > 0) {
+            recyclerView.post(() -> {
+                if (recyclerView != null && adapter != null && adapter.hasRecentSection()) {
+                    recyclerView.scrollToPosition(0);
+                }
+            });
+        }
+    }
 
     @Nullable
     @Override
@@ -69,7 +94,10 @@ public class MainFragment extends Fragment {
 
         adapter = new FileGridAdapter();
         adapter.setOnItemClickListener(this::onItemClicked);
-        recyclerView.setLayoutManager(new GridLayoutManager(getContext(), GRID_COLUMNS));
+        adapter.setOnRecentItemClickListener(this::onRecentItemClicked);
+        GridLayoutManager layoutManager = new GridLayoutManager(getContext(), GRID_COLUMNS);
+        layoutManager.setSpanSizeLookup(adapter.createSpanSizeLookup(GRID_COLUMNS));
+        recyclerView.setLayoutManager(layoutManager);
         int spacing = (int) (GRID_SPACING_DP * getResources().getDisplayMetrics().density);
         recyclerView.addItemDecoration(new GridItemDecoration(spacing));
         recyclerView.setHasFixedSize(true);
@@ -86,29 +114,99 @@ public class MainFragment extends Fragment {
     public void onResume() {
         super.onResume();
         openingPage = false;
+        refreshRootRecentWatches();
+    }
+
+    private void refreshRootRecentWatches() {
+        if (adapter == null || viewModel == null || !viewModel.isRoot()) return;
+        MainViewModel.DirectoryState state = viewModel.getDirectory().getValue();
+        if (state == null || state.files == null || state.error != null) return;
+        List<RecentWatchItem> latest = SharedPrefsHelper.getRecentWatches(requireContext());
+        if (!latest.equals(adapter.getRecentItems())) {
+            adapter.setRecentItems(true, latest);
+            if (recyclerView != null && recyclerView.findFocus() == null) {
+                int target = adapter.getAdapterPositionForFile(viewModel.getFocusPosition());
+                if (target == RecyclerView.NO_POSITION) {
+                    target = adapter.getFirstFocusableAdapterPosition();
+                }
+                if (target != RecyclerView.NO_POSITION) {
+                    restoreFocus(target);
+                }
+            }
+        }
     }
 
     private void render(MainViewModel.DirectoryState state) {
         cancelFocusRestore();
         tvTitle.setText(state.title);
-        btnSetting.setVisibility(viewModel.isRoot() ? View.VISIBLE : View.GONE);
+        boolean isRoot = "/".equals(state.path);
+        btnSetting.setVisibility(isRoot ? View.VISIBLE : View.GONE);
+        List<RecentWatchItem> recentWatches = isRoot
+                ? SharedPrefsHelper.getRecentWatches(requireContext())
+                : Collections.emptyList();
         adapter.setCurrentPath(state.path);
+        adapter.setRecentItems(isRoot, recentWatches);
         adapter.setItems(state.files);
         retry.setVisibility(state.error == null ? View.GONE : View.VISIBLE);
         if (state.error != null) {
+            viewModel.clearPendingPlay();
             showStatus(state.error);
             retry.requestFocus();
         } else if (state.files == null) {
             showStatus(getString(R.string.directory_loading));
         } else if (state.files.isEmpty()) {
-            showStatus(getString(R.string.directory_empty));
+            viewModel.clearPendingPlay();
+            if (adapter.hasRecentSection()) {
+                tvError.setVisibility(View.GONE);
+                restoreFocus(adapter.getFirstFocusableAdapterPosition());
+            } else {
+                showStatus(getString(R.string.directory_empty));
+            }
         } else {
             tvError.setVisibility(View.GONE);
-            int position = restoredFocus == RecyclerView.NO_POSITION
-                    ? viewModel.getFocusPosition() : restoredFocus;
+            String pendingUrl = viewModel.consumePendingPlayUrl(state.path);
+            if (pendingUrl != null) {
+                int targetFileIndex = findVideoIndex(state.files, pendingUrl);
+                if (targetFileIndex >= 0) {
+                    viewModel.saveFocusPosition(targetFileIndex);
+                    restoredFocus = RecyclerView.NO_POSITION;
+                    restoreFocus(adapter.getAdapterPositionForFile(targetFileIndex));
+                    openPlayer(targetFileIndex);
+                    return;
+                }
+                Toast.makeText(getContext(), R.string.recent_video_not_found, Toast.LENGTH_SHORT).show();
+            }
+            int targetAdapterPos = resolveRestoreAdapterPosition(state.files.size());
             restoredFocus = RecyclerView.NO_POSITION;
-            restoreFocus(Math.min(position, state.files.size() - 1));
+            if (targetAdapterPos != RecyclerView.NO_POSITION) {
+                restoreFocus(targetAdapterPos);
+            }
         }
+    }
+
+    private int findVideoIndex(List<FileModel> files, String videoUrl) {
+        for (int i = 0; i < files.size(); i++) {
+            FileModel file = files.get(i);
+            if (file.isVideo() && videoUrl.equals(file.url)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int resolveRestoreAdapterPosition(int fileCount) {
+        if (restoredFocus != RecyclerView.NO_POSITION) {
+            int type = adapter.getItemViewType(Math.min(restoredFocus, Math.max(0, adapter.getItemCount() - 1)));
+            if (type == FileGridAdapter.VIEW_TYPE_RECENT_ITEM || type == FileGridAdapter.VIEW_TYPE_FILE) {
+                return Math.min(restoredFocus, adapter.getItemCount() - 1);
+            }
+        }
+        int filePos = Math.min(viewModel.getFocusPosition(), Math.max(0, fileCount - 1));
+        if (!viewModel.hasSavedFocusPosition() && adapter.hasRecentSection()) {
+            return adapter.getFirstFocusableAdapterPosition();
+        }
+        int adapterPos = adapter.getAdapterPositionForFile(filePos);
+        return adapterPos != RecyclerView.NO_POSITION ? adapterPos : adapter.getFirstFocusableAdapterPosition();
     }
 
     private void showStatus(String status) {
@@ -120,7 +218,8 @@ public class MainFragment extends Fragment {
         RecyclerView grid = recyclerView;
         int generation = focusGeneration;
         int target = Math.max(0, position);
-        grid.scrollToPosition(target);
+        int scrollTarget = (adapter != null && adapter.hasRecentSection() && target == 1) ? 0 : target;
+        grid.scrollToPosition(scrollTarget);
         focusRestorer = OneShotPreDrawListener.add(grid, () -> grid.post(() -> {
             if (generation != focusGeneration) return;
             focusRestorer = null;
@@ -135,6 +234,28 @@ public class MainFragment extends Fragment {
             focusRestorer.removeListener();
             focusRestorer = null;
         }
+    }
+
+    private void onRecentItemClicked(RecentWatchItem recent) {
+        if (openingPage || recent == null) return;
+        if (ParentalControlManager.isInCooldown(requireContext())) {
+            String remaining = ParentalControlManager.getCooldownRemainingText(requireContext());
+            Toast.makeText(getContext(), "休息时间还没结束，请" + remaining + "之后再回来~", Toast.LENGTH_LONG).show();
+            return;
+        }
+        restoredFocus = RecyclerView.NO_POSITION;
+        String targetDir = SharedPrefsHelper.normalizeDirPath(recent.dirPath);
+        MainViewModel.DirectoryState current = viewModel.getDirectory().getValue();
+        if (current != null && current.files != null
+                && targetDir.equals(SharedPrefsHelper.normalizeDirPath(current.path))) {
+            int targetFileIndex = findVideoIndex(current.files, recent.url);
+            if (targetFileIndex >= 0) {
+                viewModel.saveFocusPosition(targetFileIndex);
+                openPlayer(targetFileIndex);
+                return;
+            }
+        }
+        viewModel.openRecentVideo(targetDir, recent.url);
     }
 
     private void onItemClicked(int position, FileModel item) {
@@ -185,19 +306,24 @@ public class MainFragment extends Fragment {
                 .commit();
     }
 
-    private int getFocusedPosition() {
+    private int getFocusedAdapterPosition() {
         if (recyclerView == null) return RecyclerView.NO_POSITION;
         View focused = recyclerView.getFocusedChild();
         return focused == null ? RecyclerView.NO_POSITION : recyclerView.getChildAdapterPosition(focused);
     }
 
     private void saveFocusedItem() {
-        viewModel.saveFocusPosition(getFocusedPosition());
+        int adapterPos = getFocusedAdapterPosition();
+        if (adapterPos == RecyclerView.NO_POSITION || adapter == null) return;
+        int fileIndex = adapter.getFileIndexForAdapterPosition(adapterPos);
+        if (fileIndex >= 0) {
+            viewModel.saveFocusPosition(fileIndex);
+        }
     }
 
     @Override
     public void onSaveInstanceState(@NonNull Bundle outState) {
-        int focusedPosition = getFocusedPosition();
+        int focusedPosition = getFocusedAdapterPosition();
         if (!openingPage && focusedPosition != RecyclerView.NO_POSITION) {
             outState.putInt(FOCUSED_ITEM, focusedPosition);
         }

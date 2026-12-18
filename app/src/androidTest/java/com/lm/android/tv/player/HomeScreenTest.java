@@ -2,20 +2,30 @@ package com.lm.android.tv.player;
 
 import static org.junit.Assert.*;
 
+import android.content.Context;
 import android.view.KeyEvent;
 import android.view.View;
+import android.widget.TextView;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ActivityScenario;
+import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import com.lm.android.tv.player.data.model.RecentWatchItem;
+import com.lm.android.tv.player.player.ExoPlayerManager;
+import com.lm.android.tv.player.ui.player.PlayerFragment;
+import com.lm.android.tv.player.ui.widget.FileGridAdapter;
+import com.lm.android.tv.player.util.SharedPrefsHelper;
 import com.lm.android.tv.player.util.Urls;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
@@ -120,5 +130,126 @@ public class HomeScreenTest {
         } finally {
             Urls.serverUrl = previousUrl;
         }
+    }
+
+    @Test
+    public void recentWatchesShowAtRootHideInSubdirAndPlayThroughFolderPath() throws Exception {
+        String previousUrl = Urls.serverUrl;
+        Context context = ApplicationProvider.getApplicationContext();
+        context.getSharedPreferences("player", Context.MODE_PRIVATE).edit().clear().commit();
+        try (MockMediaServer server = new MockMediaServer()) {
+            Urls.serverUrl = server.baseUrl();
+            SharedPrefsHelper.recordRecentWatch(context,
+                    new RecentWatchItem("/dir1/", "a.mp4", "旧记录", null, 100));
+            SharedPrefsHelper.recordRecentWatch(context,
+                    new RecentWatchItem("/dir2/", "b.mp4", "目录2视频", null, 200));
+            SharedPrefsHelper.recordRecentWatch(context,
+                    new RecentWatchItem("/dir3/", "c.mp4", "目录3视频", null, 300));
+            SharedPrefsHelper.recordRecentWatch(context,
+                    new RecentWatchItem("/dir4/", "d.mp4", "目录4视频", null, 400));
+            SharedPrefsHelper.recordRecentWatch(context,
+                    new RecentWatchItem("/动画/第一季/", "第02集.mp4", "第02集", null, 500));
+            SharedPrefsHelper.recordRecentWatch(context,
+                    new RecentWatchItem("/动画/第一季/", "第01集.mp4", "第01集", null, 600));
+
+            try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
+                waitFor(() -> {
+                    AtomicBoolean ready = new AtomicBoolean();
+                    activity.onActivity(a -> {
+                        RecyclerView grid = a.findViewById(R.id.rv_grid);
+                        if (grid == null || !(grid.getAdapter() instanceof FileGridAdapter)) return;
+                        FileGridAdapter adapter = (FileGridAdapter) grid.getAdapter();
+                        RecyclerView.ViewHolder header = grid.findViewHolderForAdapterPosition(0);
+                        RecyclerView.ViewHolder firstRecent = grid.findViewHolderForAdapterPosition(1);
+                        RecyclerView.ViewHolder divider = grid.findViewHolderForAdapterPosition(5);
+                        ready.set(adapter.hasRecentSection()
+                                && adapter.getRecentCount() == 4
+                                && adapter.getItemViewType(0) == FileGridAdapter.VIEW_TYPE_RECENT_HEADER
+                                && adapter.getItemViewType(5) == FileGridAdapter.VIEW_TYPE_RECENT_DIVIDER
+                                && header != null && "最近观看".equals(((TextView) header.itemView).getText().toString())
+                                && divider != null
+                                && firstRecent != null && "第01集".equals(adapter.getRecentItems().get(0).name));
+                    });
+                    return ready.get();
+                });
+
+                // 点击第一条最近观看（/动画/第一季/第01集.mp4）
+                activity.onActivity(a -> {
+                    RecyclerView grid = a.findViewById(R.id.rv_grid);
+                    grid.findViewHolderForAdapterPosition(1).itemView.performClick();
+                });
+
+                // 验证自动按路径加载目录并进入视频播放页面
+                waitFor(() -> {
+                    AtomicBoolean playing = new AtomicBoolean();
+                    activity.onActivity(a -> {
+                        boolean isPlayer = a.getSupportFragmentManager()
+                                .findFragmentById(R.id.fragment_container) instanceof PlayerFragment;
+                        playing.set(isPlayer && ExoPlayerManager.getInstance(a).isPlaying());
+                    });
+                    return playing.get();
+                });
+                assertTrue(server.requested("/动画/第一季/files.json"));
+                assertTrue(server.requested("/动画/第一季/第01集.mp4"));
+
+                // 退出播放 -> 应先回到 /动画/第一季/ 文件夹且隐藏最近观看
+                activity.onActivity(MainActivity::onBackPressed);
+                waitFor(() -> {
+                    AtomicBoolean inSeason = new AtomicBoolean();
+                    activity.onActivity(a -> {
+                        TextView title = a.findViewById(R.id.tv_title);
+                        RecyclerView grid = a.findViewById(R.id.rv_grid);
+                        if (title == null || grid == null || !(grid.getAdapter() instanceof FileGridAdapter)) return;
+                        FileGridAdapter adapter = (FileGridAdapter) grid.getAdapter();
+                        inSeason.set("第一季".equals(title.getText().toString())
+                                && !adapter.hasRecentSection()
+                                && adapter.getFileCount() == 2);
+                    });
+                    return inSeason.get();
+                });
+
+                // 继续返回 -> 回到 /动画/
+                activity.onActivity(MainActivity::onBackPressed);
+                waitFor(() -> {
+                    AtomicBoolean inAnim = new AtomicBoolean();
+                    activity.onActivity(a -> {
+                        TextView title = a.findViewById(R.id.tv_title);
+                        RecyclerView grid = a.findViewById(R.id.rv_grid);
+                        if (title == null || grid == null || !(grid.getAdapter() instanceof FileGridAdapter)) return;
+                        inAnim.set("动画".equals(title.getText().toString())
+                                && !((FileGridAdapter) grid.getAdapter()).hasRecentSection());
+                    });
+                    return inAnim.get();
+                });
+
+                // 继续返回 -> 回到根目录并展示最近观看
+                activity.onActivity(MainActivity::onBackPressed);
+                waitFor(() -> {
+                    AtomicBoolean atRoot = new AtomicBoolean();
+                    activity.onActivity(a -> {
+                        TextView title = a.findViewById(R.id.tv_title);
+                        RecyclerView grid = a.findViewById(R.id.rv_grid);
+                        if (title == null || grid == null || !(grid.getAdapter() instanceof FileGridAdapter)) return;
+                        FileGridAdapter adapter = (FileGridAdapter) grid.getAdapter();
+                        atRoot.set("儿童视频".equals(title.getText().toString())
+                                && adapter.hasRecentSection()
+                                && adapter.getRecentCount() == 4);
+                    });
+                    return atRoot.get();
+                });
+            }
+        } finally {
+            Urls.serverUrl = previousUrl;
+            context.getSharedPreferences("player", Context.MODE_PRIVATE).edit().clear().commit();
+        }
+    }
+
+    private static void waitFor(BooleanSupplier condition) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            if (condition.getAsBoolean()) return;
+            Thread.sleep(100);
+        }
+        fail("Timed out waiting for home screen recent watch state");
     }
 }

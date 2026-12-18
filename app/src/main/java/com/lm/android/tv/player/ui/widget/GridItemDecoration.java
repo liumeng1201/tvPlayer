@@ -20,9 +20,14 @@ public class GridItemDecoration extends RecyclerView.ItemDecoration {
     @Override
     public void getItemOffsets(@NonNull Rect outRect, @NonNull View view,
                                @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
-        outRect.left = spacing;
-        outRect.top = spacing;
-        outRect.right = spacing;
-        outRect.bottom = spacing;
+        RecyclerView.ViewHolder holder = parent.getChildViewHolder(view);
+        int viewType = holder != null ? holder.getItemViewType() : FileGridAdapter.VIEW_TYPE_FILE;
+        if (viewType == FileGridAdapter.VIEW_TYPE_RECENT_HEADER) {
+            outRect.set(spacing, spacing / 3, spacing, 0);
+        } else if (viewType == FileGridAdapter.VIEW_TYPE_RECENT_DIVIDER) {
+            outRect.set(spacing, 0, spacing, 0);
+        } else {
+            outRect.set(spacing, spacing, spacing, spacing);
+        }
     }
 }

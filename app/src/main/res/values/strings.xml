@@ -10,4 +10,6 @@
     <string name="retry_playlist">播放列表加载失败，按确认键重试</string>
     <string name="subtitle_unavailable">字幕加载失败，继续播放视频</string>
     <string name="subtitle_none">无字幕</string>
+    <string name="recent_watch_title">最近观看</string>
+    <string name="recent_video_not_found">未找到该视频文件</string>
 </resources>
