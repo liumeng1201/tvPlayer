@@ -82,4 +82,16 @@ public class UpdateRepositoryTest {
     private static String asset(String name, String url) {
         return "{\"name\":\"" + name + "\",\"browser_download_url\":\"" + url + "\"}";
     }
+
+    @Test
+    public void formatsDownloadProgressPercentAndSize() {
+        assertEquals(-1, com.lm.android.tv.player.ui.setting.UpdateDownloadManager.calculatePercent(100, -1));
+        assertEquals(-1, com.lm.android.tv.player.ui.setting.UpdateDownloadManager.calculatePercent(100, 0));
+        assertEquals(0, com.lm.android.tv.player.ui.setting.UpdateDownloadManager.calculatePercent(-5, 100));
+        assertEquals(45, com.lm.android.tv.player.ui.setting.UpdateDownloadManager.calculatePercent(45, 100));
+        assertEquals(100, com.lm.android.tv.player.ui.setting.UpdateDownloadManager.calculatePercent(150, 100));
+        assertEquals("0 KB", com.lm.android.tv.player.ui.setting.UpdateDownloadManager.formatBytes(-1));
+        assertEquals("512 KB", com.lm.android.tv.player.ui.setting.UpdateDownloadManager.formatBytes(512 * 1024L));
+        assertEquals("8.5 MB", com.lm.android.tv.player.ui.setting.UpdateDownloadManager.formatBytes((long) (8.5 * 1024 * 1024)));
+    }
 }

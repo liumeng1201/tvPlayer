@@ -1,10 +1,12 @@
 package com.lm.android.tv.player.ui.setting;
 
 import android.app.AlertDialog;
+import android.app.DownloadManager;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -29,6 +31,10 @@ public class SettingFragment extends Fragment {
 
     private SettingViewModel viewModel;
     private SettingsAdapter adapter;
+    private View progressContainer;
+    private TextView tvProgressStatus;
+    private TextView tvProgressSize;
+    private ProgressBar pbProgress;
 
     @Nullable
     @Override
@@ -45,6 +51,7 @@ public class SettingFragment extends Fragment {
 
         RecyclerView recyclerView = view.findViewById(R.id.rv_settings);
         recyclerView.setLayoutManager(new LinearLayoutManager(getContext()));
+        recyclerView.setItemAnimator(null);
 
         adapter = new SettingsAdapter();
         adapter.setOnItemClickListener(this::onSettingClicked);
@@ -65,9 +72,76 @@ public class SettingFragment extends Fragment {
                 Toast.makeText(getContext(), msg, Toast.LENGTH_SHORT).show();
             }
         });
-        if (getUpdateManager() != null) {
-            getUpdateManager().restorePendingDownload();
+        progressContainer = view.findViewById(R.id.update_progress_container);
+        tvProgressStatus = view.findViewById(R.id.tv_update_progress_status);
+        tvProgressSize = view.findViewById(R.id.tv_update_progress_size);
+        pbProgress = view.findViewById(R.id.pb_update_progress);
+
+        UpdateDownloadManager manager = getUpdateManager();
+        if (manager != null) {
+            manager.restorePendingDownload();
+            manager.setProgressListener(this::renderDownloadProgress);
         }
+    }
+
+    private void renderDownloadProgress(@Nullable UpdateDownloadManager.DownloadProgress progress) {
+        if (!isAdded() || progressContainer == null || viewModel == null) return;
+        if (progress == null || progress.status == DownloadManager.STATUS_FAILED) {
+            progressContainer.setVisibility(View.GONE);
+            viewModel.setUpdateStatusText(null);
+            return;
+        }
+        progressContainer.setVisibility(View.VISIBLE);
+        if (progress.status == DownloadManager.STATUS_SUCCESSFUL) {
+            tvProgressStatus.setText("下载完成，等待安装");
+            tvProgressSize.setText(progress.totalBytes > 0
+                    ? UpdateDownloadManager.formatBytes(progress.totalBytes) : "100%");
+            pbProgress.setIndeterminate(false);
+            pbProgress.setProgress(100);
+            viewModel.setUpdateStatusText("下载完成，点击安装");
+            return;
+        }
+        if (progress.status == DownloadManager.STATUS_PENDING) {
+            tvProgressStatus.setText("等待下载...");
+            tvProgressSize.setText("");
+            pbProgress.setIndeterminate(true);
+            viewModel.setUpdateStatusText("等待下载...");
+            return;
+        }
+        if (progress.status == DownloadManager.STATUS_PAUSED) {
+            tvProgressStatus.setText("下载已暂停，等待恢复...");
+            tvProgressSize.setText(progress.percent >= 0 ? progress.percent + "%" : "");
+            pbProgress.setIndeterminate(progress.percent < 0);
+            if (progress.percent >= 0) pbProgress.setProgress(progress.percent);
+            viewModel.setUpdateStatusText("下载已暂停");
+            return;
+        }
+        if (progress.percent >= 0) {
+            tvProgressStatus.setText("正在下载更新 " + progress.percent + "%");
+            tvProgressSize.setText(UpdateDownloadManager.formatBytes(progress.bytesDownloaded)
+                    + " / " + UpdateDownloadManager.formatBytes(progress.totalBytes));
+            pbProgress.setIndeterminate(false);
+            pbProgress.setProgress(progress.percent);
+            viewModel.setUpdateStatusText("下载中 " + progress.percent + "%");
+        } else {
+            tvProgressStatus.setText("正在下载更新...");
+            tvProgressSize.setText(UpdateDownloadManager.formatBytes(progress.bytesDownloaded));
+            pbProgress.setIndeterminate(true);
+            viewModel.setUpdateStatusText("下载中...");
+        }
+    }
+
+    @Override
+    public void onDestroyView() {
+        UpdateDownloadManager manager = getUpdateManager();
+        if (manager != null) {
+            manager.setProgressListener(null);
+        }
+        progressContainer = null;
+        tvProgressStatus = null;
+        tvProgressSize = null;
+        pbProgress = null;
+        super.onDestroyView();
     }
 
     @Nullable
@@ -161,9 +235,18 @@ public class SettingFragment extends Fragment {
         private String[] items = new String[0];
         private OnItemClickListener listener;
 
-        void setItems(String[] items) {
-            this.items = items;
-            notifyDataSetChanged();
+        void setItems(String[] newItems) {
+            String[] oldItems = this.items;
+            this.items = newItems == null ? new String[0] : newItems;
+            if (oldItems.length == this.items.length) {
+                for (int i = 0; i < this.items.length; i++) {
+                    if (!java.util.Objects.equals(oldItems[i], this.items[i])) {
+                        notifyItemChanged(i);
+                    }
+                }
+            } else {
+                notifyDataSetChanged();
+            }
         }
 
         void setOnItemClickListener(OnItemClickListener listener) {

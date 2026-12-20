@@ -5,6 +5,7 @@ import static org.junit.Assert.*;
 import android.content.Context;
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.view.View;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -111,7 +112,8 @@ public class PlaybackRecoveryTest {
             waitFor(() -> server.requested(PATH + "files.json"));
             activity.onActivity(a -> {
                 for (int key : new int[]{KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
-                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT}) {
+                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN}) {
                     assertTrue(a.onKeyDown(key, new KeyEvent(KeyEvent.ACTION_DOWN, key)));
                 }
                 ExoPlayerManager.resume();
@@ -372,6 +374,99 @@ public class PlaybackRecoveryTest {
                 return looped.get();
             });
         }
+    }
+
+    @Test public void dpadUpAndDownSwitchEpisodesWithoutLoopingAndRespectSubtitlePanel() throws Exception {
+        try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
+            activity.onActivity(a -> {
+                FileModel ep1 = new FileModel();
+                ep1.type = 1;
+                ep1.name = "第01集";
+                ep1.url = "第01集.mp4";
+                ep1.subtitle = new String[]{"第01集.srt"};
+                FileModel ep2 = new FileModel();
+                ep2.type = 1;
+                ep2.name = "第02集";
+                ep2.url = "第02集.mp4";
+                new ViewModelProvider(a).get(PlaybackQueueViewModel.class)
+                        .setVideos(java.util.Arrays.asList(ep1, ep2));
+                Bundle args = new Bundle();
+                args.putString(PlayerFragment.ARG_PATH, PATH);
+                args.putInt(PlayerFragment.ARG_INDEX, 0);
+                PlayerFragment fragment = new PlayerFragment();
+                fragment.setArguments(args);
+                a.getSupportFragmentManager().beginTransaction()
+                        .replace(R.id.fragment_container, fragment).commitNow();
+            });
+            waitFor(() -> playing(activity));
+
+            // 第1集按上键：不循环，保持第1集
+            activity.onActivity(a -> {
+                a.onKeyDown(KeyEvent.KEYCODE_DPAD_UP, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP));
+                assertTrue(currentMediaUri(a).contains("%E7%AC%AC01%E9%9B%86.mp4"));
+            });
+
+            // 展开字幕面板时按下键：被拦截，不换集
+            activity.onActivity(a -> {
+                assertTrue(a.onKeyDown(KeyEvent.KEYCODE_MENU, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU)));
+                assertEquals(View.VISIBLE, a.findViewById(R.id.bottom_subtitle_container).getVisibility());
+                assertTrue(a.onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)));
+                assertTrue(currentMediaUri(a).contains("%E7%AC%AC01%E9%9B%86.mp4"));
+                // 关闭字幕面板
+                assertTrue(a.onKeyDown(KeyEvent.KEYCODE_MENU, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU)));
+                assertEquals(View.GONE, a.findViewById(R.id.bottom_subtitle_container).getVisibility());
+            });
+
+            // 长按重复下键事件：被忽略，不换集
+            activity.onActivity(a -> {
+                KeyEvent repeatDown = new KeyEvent(0, 0, KeyEvent.ACTION_DOWN,
+                        KeyEvent.KEYCODE_DPAD_DOWN, 1);
+                assertTrue(a.onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN, repeatDown));
+                assertTrue(currentMediaUri(a).contains("%E7%AC%AC01%E9%9B%86.mp4"));
+            });
+
+            // 先按右键触发快进提示，再正常按下键：应立即清除快进提示并切换到第2集且显示新集标题
+            activity.onActivity(a -> {
+                assertTrue(a.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT,
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)));
+                assertTrue(a.onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN,
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)));
+                assertEquals(View.GONE, a.findViewById(R.id.tv_seek_indicator).getVisibility());
+                assertEquals(View.VISIBLE, a.findViewById(R.id.tv_video_title).getVisibility());
+                assertEquals("第02集", ((android.widget.TextView) a.findViewById(R.id.tv_video_title)).getText().toString());
+            });
+            waitFor(() -> {
+                AtomicBoolean onEp2 = new AtomicBoolean();
+                activity.onActivity(a -> onEp2.set(currentMediaUri(a).contains("%E7%AC%AC02%E9%9B%86.mp4")
+                        && ExoPlayerManager.isPlaying()));
+                return onEp2.get();
+            });
+
+            // 第2集按下键：不循环，保持第2集
+            activity.onActivity(a -> {
+                assertTrue(a.onKeyDown(KeyEvent.KEYCODE_DPAD_DOWN,
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)));
+                assertTrue(currentMediaUri(a).contains("%E7%AC%AC02%E9%9B%86.mp4"));
+            });
+
+            // 正常按上键：切回第1集
+            activity.onActivity(a -> assertTrue(a.onKeyDown(KeyEvent.KEYCODE_DPAD_UP,
+                    new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP))));
+            waitFor(() -> {
+                AtomicBoolean onEp1 = new AtomicBoolean();
+                activity.onActivity(a -> onEp1.set(currentMediaUri(a).contains("%E7%AC%AC01%E9%9B%86.mp4")
+                        && ExoPlayerManager.isPlaying()));
+                return onEp1.get();
+            });
+        }
+    }
+
+    private static String currentMediaUri(MainActivity activity) {
+        ExoPlayer player = ExoPlayerManager.getInstance(activity);
+        if (player.getCurrentMediaItem() == null || player.getCurrentMediaItem().localConfiguration == null) {
+            return "";
+        }
+        return player.getCurrentMediaItem().localConfiguration.uri.toString();
     }
 
     private static void waitFor(BooleanSupplier condition) throws Exception {

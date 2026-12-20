@@ -27,6 +27,7 @@ public class SettingViewModel extends AndroidViewModel {
     private final MutableLiveData<String[]> settingsLiveData = new MutableLiveData<>();
     private final MutableLiveData<UpdateModel> updateLiveData = new MutableLiveData<>();
     private final MutableLiveData<String> toastLiveData = new MutableLiveData<>();
+    private String updateStatusText;
 
     public SettingViewModel(@NonNull Application application) {
         super(application);
@@ -42,8 +43,19 @@ public class SettingViewModel extends AndroidViewModel {
 
         String[] settings = new String[2];
         settings[0] = "播放方式  " + (playMode == 0 ? "列表循环" : "单集循环");
-        settings[1] = "检查更新    当前版本：" + getVersionName();
+        settings[1] = updateStatusText != null
+                ? "检查更新    " + updateStatusText
+                : "检查更新    当前版本：" + getVersionName();
         settingsLiveData.setValue(settings);
+    }
+
+    public void setUpdateStatusText(String statusText) {
+        if ((statusText == null && updateStatusText == null)
+                || (statusText != null && statusText.equals(updateStatusText))) {
+            return;
+        }
+        updateStatusText = statusText;
+        refreshSettings();
     }
 
     public void setPlayMode(int value) {

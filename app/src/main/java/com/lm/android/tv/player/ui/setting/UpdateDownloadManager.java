@@ -9,6 +9,8 @@ import android.content.IntentFilter;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.widget.Toast;
 
@@ -22,18 +24,120 @@ import com.lm.android.tv.player.R;
 import com.lm.android.tv.player.ui.player.PlayerFragment;
 import com.lm.android.tv.player.util.SharedPrefsHelper;
 
+import java.util.Locale;
+
 /**
  * 全局应用更新下载与安装提示管理器，生命周期绑定到 MainActivity。
  */
 public class UpdateDownloadManager {
 
+    private static final long PROGRESS_POLL_INTERVAL_MS = 500L;
+
     private final FragmentActivity activity;
     private final Context appContext;
+    private final Handler progressHandler = new Handler(Looper.getMainLooper());
+    private Runnable progressUpdater;
+    private ProgressListener progressListener;
     private BroadcastReceiver downloadReceiver;
     private long activeDownloadId = -1;
     private long dismissedDownloadId = -1;
     private boolean installPermissionRequested;
     private AlertDialog installPromptDialog;
+
+    public interface ProgressListener {
+        void onProgressChanged(@Nullable DownloadProgress progress);
+    }
+
+    public static final class DownloadProgress {
+        public final int status;
+        public final long bytesDownloaded;
+        public final long totalBytes;
+        public final int percent;
+
+        public DownloadProgress(int status, long bytesDownloaded, long totalBytes, int percent) {
+            this.status = status;
+            this.bytesDownloaded = bytesDownloaded;
+            this.totalBytes = totalBytes;
+            this.percent = percent;
+        }
+    }
+
+    public static int calculatePercent(long downloaded, long total) {
+        if (total <= 0) return -1;
+        if (downloaded <= 0) return 0;
+        return (int) Math.min(100L, downloaded * 100L / total);
+    }
+
+    public static String formatBytes(long bytes) {
+        if (bytes < 0) return "0 KB";
+        if (bytes < 1024L * 1024L) {
+            return String.format(Locale.ROOT, "%.0f KB", bytes / 1024.0);
+        }
+        return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    public void setProgressListener(@Nullable ProgressListener listener) {
+        this.progressListener = listener;
+        if (listener == null) {
+            stopProgressPolling();
+        } else {
+            startProgressPollingIfNeeded();
+        }
+    }
+
+    private void startProgressPollingIfNeeded() {
+        stopProgressPolling();
+        if (progressListener == null) return;
+        long id = SharedPrefsHelper.getLong(appContext, SharedPrefsHelper.KEY_UPDATE_DOWNLOAD_ID, -1);
+        if (id < 0) {
+            progressListener.onProgressChanged(null);
+            return;
+        }
+        pollDownloadProgress(id);
+    }
+
+    private void pollDownloadProgress(long id) {
+        if (progressListener == null) return;
+        DownloadProgress progress = queryDownloadProgress(id);
+        progressListener.onProgressChanged(progress);
+        if (progress != null && (progress.status == DownloadManager.STATUS_PENDING
+                || progress.status == DownloadManager.STATUS_RUNNING
+                || progress.status == DownloadManager.STATUS_PAUSED)) {
+            progressUpdater = () -> pollDownloadProgress(id);
+            progressHandler.postDelayed(progressUpdater, PROGRESS_POLL_INTERVAL_MS);
+        } else {
+            stopProgressPolling();
+        }
+    }
+
+    @Nullable
+    private DownloadProgress queryDownloadProgress(long id) {
+        DownloadManager dm = (DownloadManager) appContext.getSystemService(Context.DOWNLOAD_SERVICE);
+        if (dm == null) return null;
+        try (Cursor cursor = dm.query(new DownloadManager.Query().setFilterById(id))) {
+            if (cursor == null || !cursor.moveToFirst()) return null;
+            int status = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+            long downloaded = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+            long total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+            int percent = status == DownloadManager.STATUS_SUCCESSFUL ? 100 : calculatePercent(downloaded, total);
+            return new DownloadProgress(status, Math.max(0, downloaded), total, percent);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private void stopProgressPolling() {
+        if (progressUpdater != null) {
+            progressHandler.removeCallbacks(progressUpdater);
+            progressUpdater = null;
+        }
+    }
+
+    private void notifyProgressChanged(@Nullable DownloadProgress progress) {
+        if (progressListener != null) {
+            progressListener.onProgressChanged(progress);
+        }
+    }
 
     public UpdateDownloadManager(@NonNull FragmentActivity activity) {
         this.activity = activity;
@@ -82,6 +186,7 @@ public class UpdateDownloadManager {
             activeDownloadId = dm.enqueue(request);
             dismissedDownloadId = -1;
             SharedPrefsHelper.saveUpdateDownload(appContext, activeDownloadId, fallbackUrl);
+            startProgressPollingIfNeeded();
             return true;
         } catch (RuntimeException e) {
             unregisterDownloadReceiver();
@@ -113,6 +218,8 @@ public class UpdateDownloadManager {
         installPermissionRequested = false;
         dismissedDownloadId = -1;
         dismissInstallPromptDialog();
+        stopProgressPolling();
+        notifyProgressChanged(null);
         Toast.makeText(appContext, "已取消更新", Toast.LENGTH_SHORT).show();
     }
 
@@ -125,6 +232,7 @@ public class UpdateDownloadManager {
             registerDownloadReceiver(dm);
         }
         handleDownloadCompletion(dm, id);
+        startProgressPollingIfNeeded();
     }
 
     public void onPageChanged() {
@@ -165,16 +273,20 @@ public class UpdateDownloadManager {
 
         unregisterDownloadReceiver();
         if (status == DownloadManager.STATUS_SUCCESSFUL) {
+            stopProgressPolling();
+            notifyProgressChanged(queryDownloadProgress(id));
             if (!isPlayerPageActive() && dismissedDownloadId != id) {
                 showInstallPromptDialog(id);
             }
         } else {
+            stopProgressPolling();
             String fallbackUrl = SharedPrefsHelper.getUpdateFallbackUrl(appContext);
             dm.remove(id);
             SharedPrefsHelper.saveUpdateDownload(appContext, -1, null);
             if (fallbackUrl != null) {
                 downloadApk(fallbackUrl);
             } else {
+                notifyProgressChanged(null);
                 Toast.makeText(appContext, "更新下载失败", Toast.LENGTH_SHORT).show();
             }
         }
@@ -212,6 +324,8 @@ public class UpdateDownloadManager {
     }
 
     public void destroy() {
+        stopProgressPolling();
+        progressListener = null;
         unregisterDownloadReceiver();
         dismissInstallPromptDialog();
     }
@@ -241,11 +355,15 @@ public class UpdateDownloadManager {
                 activity.startActivity(installIntent);
                 SharedPrefsHelper.saveUpdateDownload(appContext, -1, null);
                 dismissedDownloadId = -1;
+                stopProgressPolling();
+                notifyProgressChanged(null);
             } catch (RuntimeException e) {
                 Toast.makeText(appContext, "无法打开安装程序", Toast.LENGTH_LONG).show();
             }
         } else {
             SharedPrefsHelper.saveUpdateDownload(appContext, -1, null);
+            stopProgressPolling();
+            notifyProgressChanged(null);
             Toast.makeText(appContext, "找不到下载的安装包", Toast.LENGTH_LONG).show();
         }
     }

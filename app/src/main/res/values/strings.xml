@@ -12,4 +12,7 @@
     <string name="subtitle_none">无字幕</string>
     <string name="recent_watch_title">最近观看</string>
     <string name="recent_video_not_found">未找到该视频文件</string>
+    <string name="already_first_episode">已经是第一集</string>
+    <string name="already_last_episode">已经是最后一集</string>
+    <string name="update_downloading_hint">后台下载中，可返回观看视频，完成后会弹出安装提示</string>
 </resources>

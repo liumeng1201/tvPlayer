@@ -732,6 +732,58 @@ public class PlayerFragment extends Fragment {
                 && videoList.get(currentIndex).isVideo() ? currentIndex : -1;
     }
 
+    /** 按指定方向查找相邻有效视频（不循环）：step=-1 上一集，step=+1 下一集 */
+    private int findAdjacentVideoIndex(int step) {
+        for (int i = currentIndex + step; i >= 0 && i < videoList.size(); i += step) {
+            FileModel item = videoList.get(i);
+            if (item.isVideo() && item.url != null && !item.url.isEmpty()) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void switchEpisodeByStep(int step) {
+        int targetIndex = findAdjacentVideoIndex(step);
+        if (targetIndex < 0) {
+            int msgRes = step < 0 ? R.string.already_first_episode : R.string.already_last_episode;
+            Toast.makeText(getContext(), msgRes, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        switchEpisode(targetIndex);
+    }
+
+    private void switchEpisode(int targetIndex) {
+        // 先保存上一集有效进度并结算实际播放时长，再判定是否已达休息上限
+        saveCurrentProgress();
+        flushAccumulatedTime();
+        playingSinceElapsed = -1;
+        stopAccumulatedTimeTracking();
+        stopPeriodicSave();
+        cancelPendingResumeLookup();
+        ParentalControlManager.finishPlaybackTracking(requireContext());
+
+        if (pendingCooldownExit) {
+            pendingCooldownExit = false;
+            ParentalControlManager.startCooldown(requireContext());
+            Toast.makeText(getContext(), "小朋友，该休息了，2个小时后可再次观看~", Toast.LENGTH_LONG).show();
+            releasePlayer();
+            requireActivity().onBackPressed();
+            return;
+        }
+
+        cancelSeekHide();
+        tvSeekIndicator.setVisibility(View.GONE);
+        skipSubtitle = false;
+        currentSubtitleIndex = 0;
+        hideSubtitlePanel();
+        renderSubtitles(null);
+        restoredPositionMs = -1;
+        restorePaused = false;
+        currentIndex = targetIndex;
+        playCurrent();
+    }
+
     // ===================== 标题显示控制 =====================
 
     private void scheduleTitleHide() {
@@ -952,14 +1004,22 @@ public class PlayerFragment extends Fragment {
 
         boolean confirm = keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
                 || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER;
-        boolean playbackKey = confirm || keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+        boolean episodeKey = keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN;
+        boolean playbackKey = confirm || episodeKey || keyCode == KeyEvent.KEYCODE_DPAD_LEFT
                 || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
-        if (confirm && event.getRepeatCount() > 0) return true;
+        if ((confirm || episodeKey) && event.getRepeatCount() > 0) return true;
         if (confirm && retry != null && retry.getVisibility() == View.VISIBLE) {
             retryPlayback();
             return true;
         }
         if (playbackKey && (pendingInitialPlayback || !ExoPlayerManager.hasMediaItem())) return true;
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+            switchEpisodeByStep(-1);
+            return true;
+        } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            switchEpisodeByStep(1);
+            return true;
+        }
         if (confirm) {
             if (wantsPlayback()) {
                 flushAccumulatedTime();

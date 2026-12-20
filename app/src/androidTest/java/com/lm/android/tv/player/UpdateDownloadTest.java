@@ -354,6 +354,45 @@ public class UpdateDownloadTest {
         }
     }
 
+    @Test
+    public void settingsShowsProgressWhileDownloadingAndHidesWhenCleared() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        SharedPrefsHelper.saveUpdateDownload(context, -1, null);
+        try (MockMediaServer server = new MockMediaServer();
+             ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
+            String baseUrl = server.baseUrl();
+            activity.onActivity(a -> {
+                SettingFragment fragment = new SettingFragment();
+                a.getSupportFragmentManager().beginTransaction()
+                        .replace(R.id.fragment_container, fragment).commitNow();
+                a.getUpdateDownloadManager().downloadApk(baseUrl + "/missing.apk");
+            });
+            waitFor(() -> {
+                AtomicBoolean shown = new AtomicBoolean();
+                activity.onActivity(a -> {
+                    View container = a.findViewById(R.id.update_progress_container);
+                    android.widget.TextView status = a.findViewById(R.id.tv_update_progress_status);
+                    shown.set(container != null && container.getVisibility() == View.VISIBLE
+                            && status != null && status.getText().length() > 0);
+                });
+                return shown.get();
+            });
+            waitFor(() -> {
+                AtomicBoolean hidden = new AtomicBoolean();
+                activity.onActivity(a -> {
+                    View container = a.findViewById(R.id.update_progress_container);
+                    hidden.set(container != null && container.getVisibility() == View.GONE
+                            && SharedPrefsHelper.getLong(context, SharedPrefsHelper.KEY_UPDATE_DOWNLOAD_ID, -1) == -1);
+                });
+                return hidden.get();
+            });
+        } finally {
+            long id = SharedPrefsHelper.getLong(context, SharedPrefsHelper.KEY_UPDATE_DOWNLOAD_ID, -1);
+            if (id >= 0) ((DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE)).remove(id);
+            SharedPrefsHelper.saveUpdateDownload(context, -1, null);
+        }
+    }
+
     private static void waitFor(BooleanSupplier condition) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
         while (System.nanoTime() < deadline) {
