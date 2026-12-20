@@ -1,5 +1,6 @@
 package com.lm.android.tv.player.ui.widget;
 
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -34,6 +35,8 @@ public class FileGridAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
     private boolean showRecent;
     private OnItemClickListener onItemClickListener;
     private OnRecentItemClickListener onRecentItemClickListener;
+    private OnTopRowUpListener onTopRowUpListener;
+    private int topRowColumns = 4;
     private String currentPath = "/";
 
     public GridLayoutManager.SpanSizeLookup createSpanSizeLookup(int columns) {
@@ -80,6 +83,16 @@ public class FileGridAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         return items.isEmpty() ? RecyclerView.NO_POSITION : 0;
     }
 
+    public boolean isTopRowAdapterPosition(int adapterPosition, int columns) {
+        if (adapterPosition == RecyclerView.NO_POSITION || adapterPosition < 0 || adapterPosition >= getItemCount()) {
+            return false;
+        }
+        if (hasRecentSection()) {
+            return getItemViewType(adapterPosition) == VIEW_TYPE_RECENT_ITEM;
+        }
+        return getItemViewType(adapterPosition) == VIEW_TYPE_FILE && adapterPosition < columns;
+    }
+
     @Override
     public int getItemViewType(int position) {
         if (hasRecentSection()) {
@@ -112,6 +125,7 @@ public class FileGridAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
             RecentWatchItem recent = recentItems.get(position - 1);
             bindCardCover(card.cover, recent.dirPath, recent.cover, R.drawable.ic_video);
             card.title.setText(recent.name);
+            bindTopRowNavigation(card.itemView, holder, position);
             card.itemView.setOnClickListener(v -> {
                 int pos = holder.getBindingAdapterPosition();
                 if (pos == RecyclerView.NO_POSITION) return;
@@ -131,6 +145,7 @@ public class FileGridAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 : item.isVideo() ? R.drawable.ic_video : R.drawable.item_bg;
         bindCardCover(card.cover, currentPath, item.cover, fallback);
         card.title.setText(item.name);
+        bindTopRowNavigation(card.itemView, holder, position);
 
         card.itemView.setOnClickListener(v -> {
             int pos = holder.getBindingAdapterPosition();
@@ -140,6 +155,25 @@ public class FileGridAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 onItemClickListener.onItemClick(idx, items.get(idx));
             }
         });
+    }
+
+    private void bindTopRowNavigation(View itemView, RecyclerView.ViewHolder holder, int position) {
+        boolean isTopRowRoot = showRecent && isTopRowAdapterPosition(position, topRowColumns);
+        if (isTopRowRoot && onTopRowUpListener != null) {
+            itemView.setNextFocusUpId(R.id.btn_setting);
+            itemView.setOnKeyListener((v, keyCode, event) -> {
+                if (event.getAction() == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION && isTopRowAdapterPosition(pos, topRowColumns)) {
+                        return onTopRowUpListener.onTopRowUp(pos);
+                    }
+                }
+                return false;
+            });
+        } else {
+            itemView.setNextFocusUpId(View.NO_ID);
+            itemView.setOnKeyListener(null);
+        }
     }
 
     private static void bindCardCover(ImageView coverView, String basePath, String coverPath, int fallback) {
@@ -209,12 +243,21 @@ public class FileGridAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         this.onRecentItemClickListener = listener;
     }
 
+    public void setOnTopRowUpListener(int columns, OnTopRowUpListener listener) {
+        this.topRowColumns = columns;
+        this.onTopRowUpListener = listener;
+    }
+
     public interface OnItemClickListener {
         void onItemClick(int position, FileModel item);
     }
 
     public interface OnRecentItemClickListener {
         void onRecentItemClick(RecentWatchItem item);
+    }
+
+    public interface OnTopRowUpListener {
+        boolean onTopRowUp(int adapterPosition);
     }
 
     static class CardViewHolder extends RecyclerView.ViewHolder {

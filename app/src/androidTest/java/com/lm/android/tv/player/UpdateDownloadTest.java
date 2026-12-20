@@ -393,6 +393,47 @@ public class UpdateDownloadTest {
         }
     }
 
+    @Test
+    public void checkUpdateShowsCheckingDialogAndResultDialog() throws Exception {
+        try (ActivityScenario<MainActivity> activity = ActivityScenario.launch(MainActivity.class)) {
+            Field vmField = SettingFragment.class.getDeclaredField("viewModel");
+            Field checkingField = SettingFragment.class.getDeclaredField("checkingDialog");
+            Field resultField = SettingFragment.class.getDeclaredField("resultDialog");
+            vmField.setAccessible(true);
+            checkingField.setAccessible(true);
+            resultField.setAccessible(true);
+
+            java.util.concurrent.atomic.AtomicReference<SettingFragment> fragRef =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            activity.onActivity(a -> {
+                SettingFragment fragment = new SettingFragment();
+                fragRef.set(fragment);
+                a.getSupportFragmentManager().beginTransaction()
+                        .replace(R.id.fragment_container, fragment).commitNow();
+                try {
+                    com.lm.android.tv.player.ui.setting.SettingViewModel vm =
+                            (com.lm.android.tv.player.ui.setting.SettingViewModel) vmField.get(fragment);
+                    vm.getChecking().setValue(true);
+                    android.app.AlertDialog checkingDialog =
+                            (android.app.AlertDialog) checkingField.get(fragment);
+                    assertNotNull(checkingDialog);
+                    assertTrue(checkingDialog.isShowing());
+
+                    vm.getChecking().setValue(false);
+                    vm.getToast().setValue("无法获取 GitHub 更新，请稍后重试");
+                    assertNull(checkingField.get(fragment));
+                    android.app.AlertDialog resultDialog =
+                            (android.app.AlertDialog) resultField.get(fragment);
+                    assertNotNull(resultDialog);
+                    assertTrue(resultDialog.isShowing());
+                    resultDialog.dismiss();
+                } catch (IllegalAccessException e) {
+                    throw new AssertionError(e);
+                }
+            });
+        }
+    }
+
     private static void waitFor(BooleanSupplier condition) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
         while (System.nanoTime() < deadline) {

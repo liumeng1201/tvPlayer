@@ -8,7 +8,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -35,6 +34,9 @@ public class SettingFragment extends Fragment {
     private TextView tvProgressStatus;
     private TextView tvProgressSize;
     private ProgressBar pbProgress;
+    private AlertDialog checkingDialog;
+    private AlertDialog resultDialog;
+    private boolean hasActiveDownload;
 
     @Nullable
     @Override
@@ -62,6 +64,7 @@ public class SettingFragment extends Fragment {
 
         viewModel.getUpdateInfo().observe(getViewLifecycleOwner(), update -> {
             if (update != null) {
+                dismissCheckingDialog();
                 showUpdateDialog(update);
                 viewModel.getUpdateInfo().setValue(null);
             }
@@ -69,7 +72,24 @@ public class SettingFragment extends Fragment {
 
         viewModel.getToast().observe(getViewLifecycleOwner(), msg -> {
             if (msg != null) {
-                Toast.makeText(getContext(), msg, Toast.LENGTH_SHORT).show();
+                dismissCheckingDialog();
+                showCheckResultDialog(msg);
+                viewModel.getToast().setValue(null);
+            }
+        });
+
+        viewModel.getChecking().observe(getViewLifecycleOwner(), checking -> {
+            boolean isChecking = Boolean.TRUE.equals(checking);
+            if (isChecking) {
+                showCheckingDialog();
+                if (!hasActiveDownload) {
+                    viewModel.setUpdateStatusText(getString(R.string.update_checking_short));
+                }
+            } else {
+                dismissCheckingDialog();
+                if (!hasActiveDownload) {
+                    viewModel.setUpdateStatusText(null);
+                }
             }
         });
         progressContainer = view.findViewById(R.id.update_progress_container);
@@ -87,10 +107,14 @@ public class SettingFragment extends Fragment {
     private void renderDownloadProgress(@Nullable UpdateDownloadManager.DownloadProgress progress) {
         if (!isAdded() || progressContainer == null || viewModel == null) return;
         if (progress == null || progress.status == DownloadManager.STATUS_FAILED) {
+            hasActiveDownload = false;
             progressContainer.setVisibility(View.GONE);
-            viewModel.setUpdateStatusText(null);
+            if (!Boolean.TRUE.equals(viewModel.getChecking().getValue())) {
+                viewModel.setUpdateStatusText(null);
+            }
             return;
         }
+        hasActiveDownload = true;
         progressContainer.setVisibility(View.VISIBLE);
         if (progress.status == DownloadManager.STATUS_SUCCESSFUL) {
             tvProgressStatus.setText("下载完成，等待安装");
@@ -131,8 +155,46 @@ public class SettingFragment extends Fragment {
         }
     }
 
+    private void showCheckingDialog() {
+        if (!isAdded() || getContext() == null) return;
+        if (checkingDialog != null && checkingDialog.isShowing()) return;
+        dismissResultDialog();
+        View content = LayoutInflater.from(getContext()).inflate(R.layout.dialog_checking_update, null);
+        checkingDialog = new AlertDialog.Builder(getContext())
+                .setTitle("检查更新")
+                .setView(content)
+                .setCancelable(true)
+                .show();
+    }
+
+    private void dismissCheckingDialog() {
+        if (checkingDialog != null && checkingDialog.isShowing()) {
+            checkingDialog.dismiss();
+        }
+        checkingDialog = null;
+    }
+
+    private void showCheckResultDialog(String message) {
+        if (!isAdded() || getContext() == null) return;
+        dismissResultDialog();
+        resultDialog = new AlertDialog.Builder(getContext())
+                .setTitle("检查更新")
+                .setMessage(message)
+                .setPositiveButton("确定", null)
+                .show();
+    }
+
+    private void dismissResultDialog() {
+        if (resultDialog != null && resultDialog.isShowing()) {
+            resultDialog.dismiss();
+        }
+        resultDialog = null;
+    }
+
     @Override
     public void onDestroyView() {
+        dismissCheckingDialog();
+        dismissResultDialog();
         UpdateDownloadManager manager = getUpdateManager();
         if (manager != null) {
             manager.setProgressListener(null);
@@ -180,17 +242,18 @@ public class SettingFragment extends Fragment {
     private void showUpdateDialog(UpdateModel update) {
         long installedVersion = getVersionCode();
         if (update.versionCode <= installedVersion) {
-            Toast.makeText(getContext(), "已是最新版本", Toast.LENGTH_SHORT).show();
+            showCheckResultDialog("当前已是最新版本（" + getVersionName() + " / " + installedVersion + "）");
             return;
         }
 
-        new AlertDialog.Builder(getContext())
+        dismissResultDialog();
+        resultDialog = new AlertDialog.Builder(getContext())
                 .setTitle("检查更新")
                 .setMessage("当前版本：" + getVersionName() + "（" + installedVersion + "）"
                         + "\n检测到新版本：" + update.versionName + "（" + update.versionCode + "）\n是否升级？")
                 .setPositiveButton("升级", (dialog, which) ->
                         downloadApk(UpdateRepository.proxyUrl(update.downloadUrl), update.downloadUrl))
-                .create()
+                .setNegativeButton("暂不升级", null)
                 .show();
     }
 

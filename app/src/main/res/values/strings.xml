@@ -15,4 +15,6 @@
     <string name="already_first_episode">已经是第一集</string>
     <string name="already_last_episode">已经是最后一集</string>
     <string name="update_downloading_hint">后台下载中，可返回观看视频，完成后会弹出安装提示</string>
+    <string name="update_checking">正在检查更新，请稍候…</string>
+    <string name="update_checking_short">正在检查…</string>
 </resources>

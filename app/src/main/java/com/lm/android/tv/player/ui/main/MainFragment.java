@@ -1,6 +1,7 @@
 package com.lm.android.tv.player.ui.main;
 
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -47,6 +48,7 @@ public class MainFragment extends Fragment {
     private OneShotPreDrawListener focusRestorer;
     private int focusGeneration;
     private int restoredFocus = RecyclerView.NO_POSITION;
+    private int lastTopRowFocusAdapterPos = RecyclerView.NO_POSITION;
     private boolean openingPage;
     private final ViewTreeObserver.OnGlobalFocusChangeListener focusListener = (oldFocus, newFocus) -> {
         if (!isResumed() || focusRestorer != null || openingPage) return;
@@ -95,6 +97,14 @@ public class MainFragment extends Fragment {
         adapter = new FileGridAdapter();
         adapter.setOnItemClickListener(this::onItemClicked);
         adapter.setOnRecentItemClickListener(this::onRecentItemClicked);
+        adapter.setOnTopRowUpListener(GRID_COLUMNS, adapterPos -> {
+            if (btnSetting != null && btnSetting.getVisibility() == View.VISIBLE) {
+                lastTopRowFocusAdapterPos = adapterPos;
+                btnSetting.requestFocus();
+                return true;
+            }
+            return false;
+        });
         GridLayoutManager layoutManager = new GridLayoutManager(getContext(), GRID_COLUMNS);
         layoutManager.setSpanSizeLookup(adapter.createSpanSizeLookup(GRID_COLUMNS));
         recyclerView.setLayoutManager(layoutManager);
@@ -105,6 +115,21 @@ public class MainFragment extends Fragment {
         recyclerView.getViewTreeObserver().addOnGlobalFocusChangeListener(focusListener);
 
         btnSetting.setOnClickListener(v -> openPage(new SettingFragment()));
+        btnSetting.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                    && adapter != null) {
+                int target = lastTopRowFocusAdapterPos;
+                if (target == RecyclerView.NO_POSITION
+                        || !adapter.isTopRowAdapterPosition(target, GRID_COLUMNS)) {
+                    target = adapter.getFirstFocusableAdapterPosition();
+                }
+                if (target != RecyclerView.NO_POSITION) {
+                    restoreFocus(target);
+                    return true;
+                }
+            }
+            return false;
+        });
         retry.setOnClickListener(v -> viewModel.reloadCurrent());
         viewModel.getDirectory().observe(getViewLifecycleOwner(), this::render);
         viewModel.ensureLoaded();
@@ -218,8 +243,12 @@ public class MainFragment extends Fragment {
         RecyclerView grid = recyclerView;
         int generation = focusGeneration;
         int target = Math.max(0, position);
-        int scrollTarget = (adapter != null && adapter.hasRecentSection() && target == 1) ? 0 : target;
-        grid.scrollToPosition(scrollTarget);
+        if (recyclerView != null && adapter != null && adapter.hasRecentSection()
+                && adapter.getItemViewType(target) == FileGridAdapter.VIEW_TYPE_RECENT_ITEM) {
+            grid.scrollToPosition(0);
+        } else {
+            grid.scrollToPosition(target);
+        }
         focusRestorer = OneShotPreDrawListener.add(grid, () -> grid.post(() -> {
             if (generation != focusGeneration) return;
             focusRestorer = null;

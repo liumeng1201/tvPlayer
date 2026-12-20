@@ -168,9 +168,33 @@ public class HomeScreenTest {
                                 && adapter.getItemViewType(5) == FileGridAdapter.VIEW_TYPE_RECENT_DIVIDER
                                 && header != null && "最近观看".equals(((TextView) header.itemView).getText().toString())
                                 && divider != null
-                                && firstRecent != null && "第01集".equals(adapter.getRecentItems().get(0).name));
+                                && firstRecent != null && "第01集".equals(adapter.getRecentItems().get(0).name)
+                                && firstRecent.itemView.hasFocus());
                     });
                     return ready.get();
+                });
+
+                // 焦点在“最近观看”第1张卡片按上键 -> 直达“设置”按钮
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP);
+                waitFor(() -> {
+                    AtomicBoolean settingsFocused = new AtomicBoolean();
+                    activity.onActivity(a -> {
+                        View settingsBtn = a.findViewById(R.id.btn_setting);
+                        settingsFocused.set(settingsBtn != null && settingsBtn.hasFocus());
+                    });
+                    return settingsFocused.get();
+                });
+
+                // 在“设置”按钮按下键 -> 准确返回“最近观看”第1张卡片
+                InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN);
+                waitFor(() -> {
+                    AtomicBoolean backToFirstRecent = new AtomicBoolean();
+                    activity.onActivity(a -> {
+                        RecyclerView grid = a.findViewById(R.id.rv_grid);
+                        RecyclerView.ViewHolder firstRecent = grid != null ? grid.findViewHolderForAdapterPosition(1) : null;
+                        backToFirstRecent.set(firstRecent != null && firstRecent.itemView.hasFocus());
+                    });
+                    return backToFirstRecent.get();
                 });
 
                 // 点击第一条最近观看（/动画/第一季/第01集.mp4）

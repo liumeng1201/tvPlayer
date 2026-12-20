@@ -27,6 +27,7 @@ public class SettingViewModel extends AndroidViewModel {
     private final MutableLiveData<String[]> settingsLiveData = new MutableLiveData<>();
     private final MutableLiveData<UpdateModel> updateLiveData = new MutableLiveData<>();
     private final MutableLiveData<String> toastLiveData = new MutableLiveData<>();
+    private final MutableLiveData<Boolean> checkingLiveData = new MutableLiveData<>(false);
     private String updateStatusText;
 
     public SettingViewModel(@NonNull Application application) {
@@ -37,6 +38,7 @@ public class SettingViewModel extends AndroidViewModel {
     public MutableLiveData<String[]> getSettings() { return settingsLiveData; }
     public MutableLiveData<UpdateModel> getUpdateInfo() { return updateLiveData; }
     public MutableLiveData<String> getToast() { return toastLiveData; }
+    public MutableLiveData<Boolean> getChecking() { return checkingLiveData; }
 
     public void refreshSettings() {
         int playMode = SharedPrefsHelper.getInt(getApplication(), SharedPrefsHelper.KEY_PLAY_MODE, 0);
@@ -74,6 +76,7 @@ public class SettingViewModel extends AndroidViewModel {
 
     public void checkUpdate() {
         if (updateCheck != null && !updateCheck.isDone()) return;
+        checkingLiveData.setValue(true);
         updateCheck = updateExecutor.submit(() -> {
             try {
                 UpdateModel update = updateRepository.checkUpdate();
@@ -84,6 +87,8 @@ public class SettingViewModel extends AndroidViewModel {
                 }
             } catch (IOException e) {
                 toastLiveData.postValue("无法获取 GitHub 更新，请稍后重试");
+            } finally {
+                checkingLiveData.postValue(false);
             }
         });
     }
